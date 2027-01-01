@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="es">
 <head>
@@ -29,7 +28,10 @@ button:hover { border-color: var(--acento); }
 button:disabled { opacity: .55; cursor: default; }
 :focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
 .principal, button[aria-pressed="true"] { background: var(--acento); color: var(--sobre-acento); border-color: var(--acento); }
-input { width: 100%; padding: 9px 12px; border: 1px solid var(--linea); border-radius: 8px; background: var(--panel); }
+input:not([type=checkbox]), textarea, select { width: 100%; padding: 9px 12px; border: 1px solid var(--linea); border-radius: 8px; background: var(--panel); font: inherit; color: inherit; }
+input[type=checkbox] { width: 17px; height: 17px; margin: 3px 0 0; flex: none; accent-color: var(--acento); }
+textarea { resize: vertical; min-height: 120px; }
+.peligro { color: var(--error); }
 .error { color: var(--error); }
 .suave { color: var(--suave); font-size: 14px; }
 
@@ -53,12 +55,30 @@ aside h2 { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
 .tarjetas { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; align-items: start; }
 .nota { padding: 14px; border-radius: 12px; background: color-mix(in srgb, var(--tipo) 15%, var(--panel)); overflow-wrap: anywhere; display: grid; gap: 4px; }
 .nota h3 { font-size: 16px; }
+.nota h3 button { all: unset; cursor: pointer; }
+.nota h3 button:hover { text-decoration: underline; }
+.nota h3 button:focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
+.nota .completar { font-weight: 600; margin-top: 4px; }
 .nota .texto { white-space: pre-wrap; }
 .nota ul { list-style: none; margin: 4px 0; padding: 0; }
-.nota li { display: flex; gap: 8px; }
-.nota li.hecho span:last-child { text-decoration: line-through; color: var(--suave); }
+.nota label { display: flex; gap: 8px; cursor: pointer; }
+.nota li { padding: 1px 0; }
+.nota li.hecho span { text-decoration: line-through; color: var(--suave); }
 .nota.completa { background: color-mix(in srgb, var(--texto) 9%, var(--panel)); color: var(--suave); }
 .nota.completa h3 { text-decoration: line-through; }
+dialog { width: min(620px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; border: 1px solid var(--linea); border-radius: 14px; background: var(--fondo); color: var(--texto); }
+dialog::backdrop { background: rgb(0 0 0 / .45); }
+dialog form { display: grid; gap: 16px; padding: 20px; }
+dialog h2 { font-size: 19px; }
+dialog h3 { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+.campo { display: grid; gap: 4px; font-size: 14px; }
+.campo input, .campo textarea { font-size: 16px; }
+.fila { display: flex; gap: 8px; align-items: center; }
+.fila > input:not([type=checkbox]), .fila > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.fila input[type=checkbox] { margin: 0; }
+.pila { display: grid; gap: 8px; }
+.pie { display: flex; gap: 8px; justify-content: flex-end; position: sticky; bottom: 0; margin: 0 -20px -20px; padding: 14px 20px; background: var(--fondo); border-top: 1px solid var(--linea); }
+.pie .peligro { margin-right: auto; }
 .vacio { padding: 40px 0; color: var(--suave); }
 @media (max-width: 800px) {
   #cuerpo { grid-template-columns: minmax(0, 1fr); padding: 16px; gap: 16px; }
@@ -83,6 +103,7 @@ aside h2 { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
     <h1>Mis notas</h1>
     <span id="fecha"></span>
     <div class="estado"><span id="estado" class="suave" role="status"></span></div>
+    <button id="nueva" class="principal">+ Nueva nota</button>
     <button id="actualizar">Actualizar</button>
     <button id="salir">Salir</button>
   </header>
@@ -105,6 +126,8 @@ aside h2 { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
     </main>
   </div>
 </div>
+
+<dialog id="editor" aria-labelledby="tituloEditor"><form id="formulario" novalidate></form></dialog>
 
 <script>
 // Los mismos dos datos de Supabase que van en Nube.kt (la clave "publishable", nunca la "secret")
@@ -213,6 +236,77 @@ function resumenFecha(n, ahora) {
   if (proxima === null) return `${icono} ${rep} · sin fechas pendientes`;
   return `${icono} ${rep} · próxima ${formatoFecha(proxima)}${n.recordar ? " " + formatoHora(proxima) : ""}`;
 }
+const esProyecto = tipo => tipo === "Proyecto";
+const mismoTexto = (a, b) => a.toLowerCase() === b.toLowerCase();
+const TITULO_AUTOMATICO = /^(cambio \d+|recordatorio)$/i;
+function tituloAutomatico(categoria, notas) {
+  if (mismoTexto(categoria, "Sistema")) {
+    const numeros = notas.filter(n => mismoTexto(n.categoria, "Sistema"))
+      .map(n => /^cambio\s+(\d+)$/i.exec(n.titulo.trim())).filter(Boolean).map(m => Number(m[1]));
+    return `Cambio ${Math.max(0, ...numeros) + 1}`;
+  }
+  return mismoTexto(categoria, "Recordatorio") ? "Recordatorio" : null;
+}
+/** Cambia la categoría de una nota nueva sin pisar un título escrito por el usuario. */
+function conCategoria(n, categoria, notas) {
+  const reemplazable = !n.titulo.trim() || TITULO_AUTOMATICO.test(n.titulo.trim());
+  return { ...n, categoria, titulo: reemplazable ? tituloAutomatico(categoria, notas) ?? "" : n.titulo };
+}
+function notaNueva(ahora, notas) {
+  const fecha = new Date(ahora);
+  fecha.setMinutes(fecha.getMinutes() + 10, 0, 0);
+  let id = Math.floor(ahora / 1000);
+  while (notas.some(n => n.id === id)) id++;
+  return {
+    id, titulo: "", texto: "", esLista: false, esRelacion: false, items: [], tipo: "Personal", categoria: "Otro",
+    recordar: false, fecha: fecha.getTime(), repetir: "No", dias: [], fechas: [], completadas: [], sesiones: [],
+    conFecha: false, completable: true, pospuesta: 0, metaMinutos: 0, metaDias: []
+  };
+}
+let ultimoItem = 0;
+function itemNuevo(datos = {}) {
+  ultimoItem = Math.max(ultimoItem + 1, Date.now() * 1000);
+  return { texto: "", hecho: false, id: ultimoItem, refNota: 0, refItem: 0, ...datos };
+}
+/** Las notas de estudio no usan lista, repetición ni recordatorio. */
+const preparar = n => n.tipo === "Estudio"
+  ? { ...n, esLista: false, esRelacion: false, categoria: "Estudio", repetir: "No", recordar: false, conFecha: false }
+  : { ...n, items: n.items.filter(i => i.texto.trim()), conFecha: n.conFecha || n.repetir !== "No", metaMinutos: 0, metaDias: [] };
+/** Devuelve { error } o { nota } lista para guardar. "original" es null si es nueva. */
+function validar(n, original, ahora) {
+  if (!n.titulo.trim()) return { error: "Escribe un título" };
+  if (n.tipo === "Estudio") return { nota: preparar(n) };
+  if (n.repetir === "Días" && !n.dias.length) return { error: "Elige al menos un día" };
+  if (n.repetir === "Fechas" && !n.fechas.length) return { error: "Agrega al menos una fecha" };
+  const cambio = !original || !original.recordar ||
+    ["fecha", "repetir", "dias", "fechas"].some(k => JSON.stringify(n[k]) !== JSON.stringify(original[k]));
+  if (n.recordar && cambio) {
+    const proxima = proximaFecha(n, ahora);
+    if (proxima === null || proxima <= ahora) return { error: "Elige una fecha y hora futura" };
+    if (n.repetir === "No") return { nota: preparar({ ...n, completadas: [] }) };
+  }
+  return { nota: preparar(n) };
+}
+/** En las repetidas la casilla es del día; en las demás es definitiva. */
+function conCompletada(n, marcado, ahora) {
+  const hoy = claveDia(ahora), otras = n.completadas.filter(d => d !== hoy);
+  const completadas = n.repetir === "No" ? (marcado ? [hoy] : []) : marcado ? [...otras, hoy] : otras;
+  return { ...n, completadas, pospuesta: marcado ? 0 : n.pospuesta };
+}
+/** Marca un elemento; en lista_relacion también cambia la nota original. Devuelve las notas cambiadas. */
+function conItem(n, indice, marcado, todas) {
+  const ref = n.items[indice];
+  const cambiadas = [{ ...n, items: n.items.map((x, j) => j === indice ? { ...x, hecho: marcado } : x) }];
+  const origen = n.esRelacion && ref.refNota ? todas.find(x => x.id === ref.refNota) : null;
+  if (origen) cambiadas.push({ ...origen, items: origen.items.map(x => x.id === ref.refItem ? { ...x, hecho: marcado } : x) });
+  return cambiadas;
+}
+// Algunos identificadores del celular son más largos de lo que JavaScript maneja con exactitud:
+// se conservan como texto y se devuelven a la nube como el número original
+const leerJson = texto => JSON.parse(texto, (k, v, c) =>
+  typeof v === "number" && !Number.isSafeInteger(v) && Number.isInteger(v) && c?.source ? c.source : v);
+const aJson = valor => JSON.stringify(valor, (k, v) =>
+  (k === "id" || k === "refItem") && typeof v === "string" ? JSON.rawJSON(v) : v);
 // La búsqueda no distingue mayúsculas ni acentos
 const simple = t => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 const coincide = (n, texto, todas) => [n.titulo, ...(n.esLista ? elementos(n, todas).map(i => i.texto) : [n.texto])]
@@ -244,23 +338,44 @@ async function autenticar(tipo, datos) {
   if (!r.ok) throw new Error(`error ${r.status}`);
   guardarSesion(await r.json());
 }
-async function leerNotas() {
-  const todas = [];
-  for (let reintento = false; ;) {
-    if (sesion.vence < Date.now() + 60000) await autenticar("refresh_token", { refresh_token: sesion.refresco });
-    const r = await fetch(`${NUBE_URL.replace(/\/+$/, "")}/rest/v1/notas?select=datos&order=posicion,id&limit=500&offset=${todas.length}`, {
-      headers: { apikey: NUBE_CLAVE, Authorization: `Bearer ${sesion.acceso}` }, cache: "no-store"
+let renovando = null;
+function renovar() {
+  renovando ??= (async () => {
+    // Otra pestaña pudo renovar la sesión antes
+    try { const otra = JSON.parse(localStorage.getItem("pjnotas_sesion")); if (otra && otra.vence > sesion.vence) { sesion = otra; return; } } catch { /* se renueva aquí */ }
+    await autenticar("refresh_token", { refresh_token: sesion.refresco });
+  })().finally(() => renovando = null);
+  return renovando;
+}
+async function pedir(ruta, cuerpo) {
+  for (let intento = 0; ; intento++) {
+    if (!sesion) throw new SesionVencida();
+    if (sesion.vence < Date.now() + 60000) await renovar();
+    const r = await fetch(`${NUBE_URL.replace(/\/+$/, "")}/rest/v1/${ruta}`, {
+      method: cuerpo ? "POST" : "GET", cache: "no-store", body: cuerpo && aJson(cuerpo),
+      headers: { apikey: NUBE_CLAVE, Authorization: `Bearer ${sesion.acceso}`, ...(cuerpo && { "Content-Type": "application/json" }) }
     });
-    if (r.status === 401 && !reintento) { reintento = true; sesion.vence = 0; continue; }
+    if (r.status === 401 && !intento) { sesion.vence = 0; continue; }
     if (r.status === 401) throw new SesionVencida();
-    if (!r.ok) throw new Error(`error ${r.status}`);
-    const pagina = await r.json();
-    if (pagina.length === 0) return todas;
-    todas.push(...pagina.map(f => f.datos));
+    if (r.status === 400 || r.status === 404) throw new Error("Falta ejecutar supabase_2.sql en Supabase.");
+    if (!r.ok) throw new Error(`La nube respondió con el error ${r.status}.`);
+    const texto = await r.text();
+    return texto ? leerJson(texto) : null;
   }
 }
+async function leerNotas() {
+  const filas = [];
+  while (true) {
+    const pagina = await pedir(`notas?select=id,datos,modificada&borrada=is.false&order=posicion,id&limit=500&offset=${filas.length}`);
+    if (!pagina.length) return filas;
+    filas.push(...pagina);
+  }
+}
+const mensajeDe = e => e instanceof TypeError ? "Sin conexión." : e.message;
 
 // ---------- Estado ----------
+// "nube" es lo último que se sabe que está guardado; "notas" incluye lo que se está enviando
+let nube = [], versiones = {}, enviando = 0, escrituras = 0, cola = Promise.resolve();
 let notas = [], cargadas = false, actualizado = 0, huella = "", revisado = Date.now(), cargando = null;
 const ver = { vista: "Hoy", estado: "Incompleto", dia: 0, tipo: "Todos", categoria: "Todas" };
 
@@ -268,14 +383,19 @@ function cargar() {
   cargando ??= (async () => {
     $("actualizar").disabled = true;
     try {
-      notas = await leerNotas();
+      let filas, antes;
+      // Si se guardó algo mientras se leía, la lectura puede ser vieja: se repite
+      do { await cola; antes = escrituras; filas = await leerNotas(); } while (sesion && antes !== escrituras);
+      if (!sesion) return;
+      nube = notas = filas.map(f => f.datos);
+      versiones = Object.fromEntries(filas.map(f => [f.id, f.modificada]));
       cargadas = true;
       actualizado = Date.now();
       $("estado").textContent = `Actualizado a las ${formatoHora(actualizado)}`;
       $("estado").className = "suave";
     } catch (e) {
       if (e instanceof SesionVencida || !sesion) { if (sesion) salir("Tu sesión venció. Entra otra vez."); return; }
-      $("estado").textContent = actualizado ? `Sin conexión. Datos de las ${formatoHora(actualizado)}` : "No se pudieron cargar las notas. Revisa tu conexión.";
+      $("estado").textContent = `${mensajeDe(e)} ${actualizado ? `Datos de las ${formatoHora(actualizado)}` : "No se pudieron cargar las notas."}`;
       $("estado").className = "error";
     } finally {
       cargando = null;
@@ -285,9 +405,50 @@ function cargar() {
   })();
   return cargando;
 }
+/** Aplica cambios a una lista: notas completas (nuevas o editadas) o { borrar: id }. */
+function aplicar(lista, cambios) {
+  for (const c of cambios) {
+    if (c.borrar) lista = lista.filter(n => n.id !== c.borrar);
+    else lista = lista.some(n => n.id === c.id) ? lista.map(n => n.id === c.id ? c : n) : [...lista, c];
+  }
+  return lista;
+}
+/** Muestra el cambio de inmediato y lo guarda en la nube. Devuelve el mensaje de error o null. */
+function guardar(cambios) {
+  const envio = cambios.map(c => {
+    const id = c.borrar ?? c.id;
+    // Siempre posterior a la versión que se cambió, aunque el reloj del computador falle
+    const modificada = versiones[id] = Math.max(Date.now(), (versiones[id] ?? 0) + 1);
+    return c.borrar ? { id, modificada, borrada: true } : { id, modificada, datos: c };
+  });
+  notas = aplicar(notas, cambios);
+  enviando++; escrituras++;
+  $("estado").textContent = "Guardando…"; $("estado").className = "suave";
+  pintar();
+  const resultado = cola.then(async () => {
+    try {
+      await pedir("rpc/guardar_notas", { cambios: envio });
+      nube = aplicar(nube, cambios);
+      return null;
+    } catch (e) {
+      if (e instanceof SesionVencida) { if (sesion) salir("Tu sesión venció. Entra otra vez."); return "La sesión venció."; }
+      return `No se guardó el cambio. ${mensajeDe(e)}`;
+    } finally { enviando--; escrituras++; }
+  }).then(error => {
+    if (error && sesion) {
+      if (!enviando) notas = nube;
+      $("estado").textContent = error; $("estado").className = "error";
+      pintar();
+    } else if (sesion && !enviando) cargar();
+    return error;
+  });
+  cola = resultado;
+  return resultado;
+}
 function salir(mensaje = "") {
   guardarSesion(null);
-  notas = []; cargadas = false; actualizado = 0; huella = "";
+  if ($("editor").open) $("editor").close();
+  nube = []; notas = []; versiones = {}; cargadas = false; actualizado = 0; huella = "";
   $("avisos").replaceChildren(); $("lista").replaceChildren();
   $("app").hidden = true; $("entrada").hidden = false;
   $("errorEntrada").textContent = mensaje;
@@ -310,21 +471,28 @@ function opciones(id, lista, elegida, alElegir, etiqueta = x => x) {
   }));
   if (conFoco !== null) [...$(id).children].find(b => b.dataset.valor === conFoco)?.focus();
 }
+function casilla(foco, marcada, texto, alCambiar) {
+  const l = crear("label"), c = crear("input");
+  c.type = "checkbox"; c.checked = marcada; c.dataset.foco = foco;
+  c.onchange = () => alCambiar(c.checked);
+  l.append(c, crear("span", texto));
+  return l;
+}
 function tarjeta(n, vista, ahora) {
   const t = crear("article", undefined, "nota" + (estaCompletaEn(n, vista, ahora) ? " completa" : ""));
-  t.append(crear("h3", n.titulo));
+  const h3 = crear("h3"), abrir = crear("button", n.titulo);
+  abrir.type = "button"; abrir.dataset.foco = `abrir-${n.id}`; abrir.title = "Editar"; abrir.onclick = () => editar(n);
+  h3.append(abrir); t.append(h3);
   if (n.tipo !== "Estudio") t.append(crear("p", n.categoria, "suave"));
   if (n.esLista) {
     const items = elementos(n, notas);
     t.append(crear("p", `${items.filter(i => i.hecho).length} de ${items.length} completados`, "suave"));
     const ul = crear("ul");
-    for (const i of items) {
+    items.forEach((i, j) => {
       const li = crear("li", undefined, i.hecho ? "hecho" : "");
-      const marca = crear("span", i.hecho ? "☑" : "☐");
-      marca.setAttribute("role", "img"); marca.setAttribute("aria-label", i.hecho ? "hecho" : "pendiente");
-      li.append(marca, crear("span", i.texto));
+      li.append(casilla(`item-${n.id}-${i.id}`, i.hecho, i.texto, v => guardar(conItem(n, j, v, notas))));
       ul.append(li);
-    }
+    });
     t.append(ul);
   } else if (n.texto.trim()) t.append(crear("p", n.texto, "texto"));
   if (n.tipo === "Estudio") {
@@ -336,6 +504,13 @@ function tarjeta(n, vista, ahora) {
       : `Meta: ${duracion(n.metaMinutos)} (${n.metaDias.length ? nombresDias(n.metaDias) : "todos los días"})`, "suave"));
   } else if (n.conFecha || n.repetir !== "No") t.append(crear("p", resumenFecha(n, ahora), "suave"));
   if (n.pospuesta > ahora) t.append(crear("p", `⏰ Pospuesta: ${formatoFecha(n.pospuesta)} ${formatoHora(n.pospuesta)}`, "suave"));
+  const repetida = n.repetir !== "No";
+  if (n.completable && n.tipo !== "Estudio" && (!repetida || (vista !== "7 días" && ocurreEl(n, ahora)))) {
+    const c = casilla(`nota-${n.id}`, estaCompleta(n, ahora), repetida ? "Completada hoy" : "Completada",
+      v => guardar([conCompletada(n, v, Date.now())]));
+    c.className = "completar";
+    t.append(c);
+  }
   return t;
 }
 function pintar() {
@@ -384,13 +559,15 @@ function pintar() {
     return s;
   }).filter(Boolean);
   const vacio = !cargadas ? ($("estado").className === "error" ? "" : "Cargando tus notas…")
-    : !notas.length ? "Aún no hay notas en la nube. En el celular, entra a Ajustes y conéctate."
+    : !notas.length ? "Aún no tienes notas. Crea una aquí, o conecta el celular en sus Ajustes."
     : texto ? "Ninguna nota coincide con la búsqueda."
     : vista === "Hoy" && !delDia(ahora).length ? "No tienes notas para hoy."
     : vista === "Hoy" && !base.length ? (ver.estado === "Completo" ? "Aún no has completado notas hoy." : "¡Ya completaste todo lo de hoy!")
     : vista === "7 días" && !base.length ? `No hay notas programadas para ${nombreDia(dias[ver.dia])}.`
     : "No hay notas que coincidan con los filtros.";
+  const foco = $("lista").contains(document.activeElement) ? document.activeElement.dataset.foco : null;
   $("lista").replaceChildren(...(grupos.length ? grupos : [crear("p", vacio, "vacio")]));
+  if (foco) [...$("lista").querySelectorAll("[data-foco]")].find(e => e.dataset.foco === foco)?.focus();
 }
 
 // ---------- Recordatorios ----------
@@ -408,7 +585,17 @@ function avisar({ nota, cuando }) {
   const fila = crear("div"), texto = crear("p"), cerrar = crear("button", "Cerrar");
   texto.append(crear("strong", `⏰ ${formatoHora(cuando)} · ${nota.titulo}`), cuerpo ? `\n${cuerpo}` : "");
   cerrar.onclick = () => fila.remove();
-  fila.append(texto, cerrar);
+  fila.append(texto);
+  if (nota.completable) {
+    const completar = crear("button", "Completar");
+    completar.onclick = () => {
+      const actual = notas.find(n => n.id === nota.id);
+      if (actual) guardar([conCompletada(actual, true, Date.now())]);
+      fila.remove();
+    };
+    fila.append(completar);
+  }
+  fila.append(cerrar);
   $("avisos").prepend(fila);
   if ("Notification" in window && Notification.permission === "granted") {
     try {
@@ -432,6 +619,209 @@ async function revisarAvisos() {
     if (actual && !completadaPara(actual, hasta)) avisar({ nota: actual, cuando });
   }
 }
+
+// ---------- Editor ----------
+let borrador = null, original = null, inicial = "", eligiendo = false;
+const fechaInput = ms => { const d = new Date(ms); return `${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())}`; };
+function categoriasDe(tipo) {
+  const lista = [...new Set(notas.filter(n => n.tipo !== "Estudio" && esProyecto(n.tipo) === esProyecto(tipo)).map(n => n.categoria))];
+  const base = esProyecto(tipo) ? "General" : "Otro";
+  if (!lista.some(c => mismoTexto(c, base))) lista.push(base);
+  return lista.sort((a, b) => a.localeCompare(b, "es"));
+}
+function nueva() {
+  const ahora = Date.now();
+  let n = notaNueva(ahora, notas);
+  if (ver.tipo !== "Todos") n.tipo = ver.tipo;
+  // En "Hoy" y en "7 días" la nota nace con la fecha de esa pantalla
+  if (!$("buscar").value.trim() && ver.vista !== "Todas") {
+    const d = new Date(n.fecha), dia = new Date(ahora);
+    if (ver.vista === "7 días") dia.setDate(dia.getDate() + ver.dia + 1);
+    n.fecha = new Date(dia.getFullYear(), dia.getMonth(), dia.getDate(), d.getHours(), d.getMinutes()).getTime();
+    n.conFecha = true;
+  }
+  const lista = categoriasDe(n.tipo);
+  n = conCategoria(n, lista.includes(ver.categoria) ? ver.categoria : esProyecto(n.tipo) ? lista[0] : "Otro", notas);
+  abrirEditor(n, null);
+}
+const editar = n => abrirEditor(n, n);
+function abrirEditor(n, base) {
+  borrador = structuredClone(n); original = base; eligiendo = false;
+  inicial = JSON.stringify(borrador);
+  $("editor").showModal();
+  pintarEditor("titulo");
+  $("editor").scrollTop = 0;
+}
+const hayCambios = () => borrador && JSON.stringify(borrador) !== inicial;
+function cerrarEditor() {
+  if (hayCambios() && !confirm("Hay cambios sin guardar. ¿Quieres descartarlos?")) return;
+  borrador = null;
+  $("editor").close();
+}
+/** Dibuja el formulario. "foco" es el campo que debe quedar activo. */
+function pintarEditor(foco) {
+  const b = borrador, partes = [];
+  foco ??= document.activeElement?.dataset.foco;
+  const arriba = $("editor").scrollTop;
+  const cambiar = (datos, f) => { Object.assign(borrador, datos); pintarEditor(f); };
+  const seccion = (titulo, ...hijos) => { const s = crear("div"); if (titulo) s.append(crear("h3", titulo)); s.append(...hijos); return s; };
+  const fila = (...hijos) => { const f = crear("div", undefined, "fila"); f.append(...hijos); return f; };
+  const boton = (texto, id, accion, clase) => { const x = crear("button", texto, clase); x.type = "button"; x.dataset.foco = id; x.onclick = accion; return x; };
+  const entrada = (id, tipo, valor, alEscribir) => { const e = crear(tipo === "textarea" ? "textarea" : "input"); if (tipo !== "textarea") e.type = tipo; e.value = valor; e.dataset.foco = id; e.oninput = () => alEscribir(e.value); return e; };
+  const campo = (texto, e) => { const l = crear("label", texto, "campo"); l.append(e); return l; };
+  const elegir = (id, lista, marcada, accion) => {
+    const g = crear("div", undefined, "opciones");
+    g.append(...lista.map(([valor, texto]) => { const x = boton(texto, `${id}-${valor}`, () => accion(valor)); x.setAttribute("aria-pressed", marcada(valor)); return x; }));
+    return g;
+  };
+  const interruptor = (id, texto, valor, accion) => { const l = crear("label", undefined, "fila"), c = crear("input"); c.type = "checkbox"; c.checked = valor; c.dataset.foco = id; c.onchange = () => accion(c.checked); l.append(c, crear("span", texto)); return l; };
+  const pares = lista => lista.map(x => [x, x]);
+  const dias = (id, clave) => elegir(id, DIAS, d => b[clave].includes(d),
+    d => cambiar({ [clave]: b[clave].includes(d) ? b[clave].filter(x => x !== d) : [...b[clave], d] }));
+  const estudio = b.tipo === "Estudio";
+
+  const h2 = crear("h2", original ? "Editar nota" : "Nota nueva"); h2.id = "tituloEditor";
+  partes.push(h2, campo("Título", entrada("titulo", "text", b.titulo, v => b.titulo = v)));
+
+  if (!estudio) {
+    const modo = b.esRelacion ? "lista_relacion" : b.esLista ? "Lista" : "Texto";
+    partes.push(elegir("modo", pares(["Texto", "Lista", "lista_relacion"]), x => x === modo, x => {
+      const relacion = x === "lista_relacion";
+      if (relacion !== b.esRelacion && b.items.some(i => i.texto.trim()) &&
+        !confirm("Al cambiar entre Lista y lista_relacion se quitan los elementos. ¿Continuar?")) return;
+      // Los elementos de una lista y los de una lista_relacion no se mezclan
+      cambiar({ esLista: x !== "Texto", esRelacion: relacion, items: relacion !== b.esRelacion ? [] : b.items });
+    }));
+  }
+  if (b.esLista && !estudio) {
+    const pila = crear("div", undefined, "pila");
+    const vistos = elementos(b, notas);
+    const agregar = j => { const i = itemNuevo(); b.items.splice(j, 0, i); pintarEditor(`item-${i.id}`); };
+    b.items.forEach((i, j) => {
+      const quitar = boton("✕", `quitar-${i.id}`, () => { b.items.splice(j, 1); pintarEditor(); });
+      quitar.setAttribute("aria-label", `Quitar ${vistos[j].texto || "elemento"}`);
+      if (i.refNota) {
+        const origen = notas.find(n => n.id === i.refNota);
+        const texto = crear("span", vistos[j].texto);
+        texto.append(crear("div", origen ? `de: ${origen.titulo}` : "la nota original ya no existe", "suave"));
+        pila.append(fila(texto, quitar));
+        return;
+      }
+      const c = crear("input"); c.type = "checkbox"; c.checked = i.hecho; c.dataset.foco = `hecho-${i.id}`;
+      c.setAttribute("aria-label", "Completado"); c.onchange = () => i.hecho = c.checked;
+      const e = entrada(`item-${i.id}`, "text", i.texto, v => i.texto = v);
+      e.setAttribute("aria-label", "Elemento");
+      e.onkeydown = ev => { if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); agregar(j + 1); } };
+      pila.append(fila(c, e, quitar));
+    });
+    const acciones = fila(boton("+ Agregar elemento", "agregar", () => agregar(b.items.length)));
+    if (b.esRelacion) acciones.append(boton(eligiendo ? "Terminar de elegir" : "+ De otras notas", "elegir", () => { eligiendo = !eligiendo; pintarEditor(); }));
+    pila.append(acciones);
+    if (b.esRelacion && eligiendo) {
+      // Solo notas en formato Lista; las lista_relacion no se enlazan entre sí
+      const fuentes = notas.filter(n => n.id !== b.id && n.esLista && !n.esRelacion && n.items.some(i => i.texto.trim()));
+      if (!fuentes.length) pila.append(crear("p", "No hay otras notas en formato Lista.", "suave"));
+      for (const f of fuentes) pila.append(seccion(f.titulo, ...f.items.filter(i => i.texto.trim()).map(i => {
+        const esta = x => x.refNota === f.id && x.refItem === i.id;
+        return interruptor(`ref-${f.id}-${i.id}`, i.texto, b.items.some(esta), v => cambiar({
+          items: v ? [...b.items, itemNuevo({ texto: i.texto, hecho: i.hecho, refNota: f.id, refItem: i.id })] : b.items.filter(x => !esta(x))
+        }));
+      })));
+    }
+    partes.push(pila);
+  } else partes.push(campo("Texto", entrada("texto", "textarea", b.texto, v => b.texto = v)));
+
+  partes.push(seccion("Tipo", elegir("tipo", pares(TIPOS), x => x === b.tipo, tipo => {
+    const lista = categoriasDe(tipo);
+    const categoria = lista.includes(b.categoria) ? b.categoria : esProyecto(tipo) ? lista[0] : "Otro";
+    borrador = original ? { ...b, tipo, categoria } : conCategoria({ ...b, tipo }, categoria, notas);
+    pintarEditor();
+  })));
+
+  if (estudio) {
+    partes.push(campo("Meta de cada día, en minutos (vacío = sin meta)", entrada("meta", "number", b.metaMinutos || "", v => {
+      const habia = b.metaMinutos > 0;
+      b.metaMinutos = Math.min(1440, Math.max(0, Math.floor(Number(v)) || 0));
+      if (habia !== b.metaMinutos > 0) pintarEditor();
+    })));
+    if (b.metaMinutos > 0) partes.push(seccion("Días de la meta (si no eliges ninguno, todos los días)", dias("metaDias", "metaDias")));
+    partes.push(crear("p", "Las sesiones de estudio se inician desde el celular.", "suave"));
+  } else {
+    const poner = c => { borrador = original ? { ...b, categoria: c } : conCategoria(b, c, notas); pintarEditor(); };
+    const lista = categoriasDe(b.tipo);
+    if (!lista.includes(b.categoria)) lista.push(b.categoria);
+    const otra = entrada("otraCategoria", "text", "", () => {});
+    otra.placeholder = "Nueva categoría"; otra.setAttribute("aria-label", "Nueva categoría");
+    const usar = () => { const c = otra.value.trim(); if (c) poner(lista.find(x => mismoTexto(x, c)) ?? c); };
+    otra.onkeydown = ev => { if (ev.key === "Enter") { ev.preventDefault(); usar(); } };
+    const s = seccion("Categoría", elegir("categoria", pares(lista), x => x === b.categoria, poner), fila(otra, boton("Agregar", "agregarCategoria", usar)));
+    s.lastChild.style.marginTop = "8px";
+    partes.push(s, seccion("Repetir", elegir("repetir", pares(["No", "Diario", "Días", "Fechas"]), x => x === b.repetir, x => cambiar({ repetir: x }))));
+    if (b.repetir === "Días") partes.push(dias("dias", "dias"));
+    if (b.repetir === "Fechas") {
+      const pila = crear("div", undefined, "pila");
+      for (const f of b.fechas) pila.append(fila(crear("span", `${nombresDias([diaSemana(f)])} ${formatoFecha(f)}`), boton("✕", `fecha-${f}`, () => cambiar({ fechas: b.fechas.filter(x => x !== f) }))));
+      const e = entrada("fechaNueva", "date", "", () => {});
+      e.setAttribute("aria-label", "Fecha nueva");
+      pila.append(fila(e, boton("Agregar fecha", "agregarFecha", () => {
+        if (!e.value) return;
+        const f = new Date(`${e.value}T12:00:00`).getTime();
+        if (!b.fechas.some(x => claveDia(x) === claveDia(f))) cambiar({ fechas: [...b.fechas, f].sort((x, y) => x - y) });
+      })));
+      partes.push(pila);
+    }
+    if (b.repetir === "No") partes.push(interruptor("conFecha", "Asignar fecha", b.conFecha, v => cambiar({ conFecha: v, recordar: v && b.recordar })));
+    if (b.conFecha || b.repetir !== "No") {
+      partes.push(interruptor("recordar", "Notificarme", b.recordar, v => cambiar({ recordar: v })));
+      const f = fila();
+      if (b.repetir !== "Fechas") f.append(campo(b.repetir === "No" ? "Fecha" : "Desde", entrada("fecha", "date", fechaInput(b.fecha), v => {
+        if (!v) return;
+        const [a, m, d] = v.split("-").map(Number), x = new Date(b.fecha);
+        x.setFullYear(a, m - 1, d); b.fecha = x.getTime();
+      })));
+      if (b.recordar) f.append(campo("Hora", entrada("hora", "time", formatoHora(b.fecha), v => {
+        if (!v) return;
+        const [h, m] = v.split(":").map(Number); b.fecha = new Date(b.fecha).setHours(h, m);
+      })));
+      if (f.children.length) partes.push(f);
+    }
+    partes.push(interruptor("completable", "Se puede completar", b.completable, v => b.completable = v));
+  }
+
+  const error = crear("p", "", "error"); error.id = "errorEditor"; error.setAttribute("role", "alert");
+  const pie = crear("div", undefined, "pie");
+  if (original) pie.append(boton("Borrar", "borrar", () => {
+    if (!confirm(`¿Borrar "${original.titulo}"? También se borrará del celular.`)) return;
+    enviarEditor([{ borrar: original.id }]);
+  }, "peligro"));
+  const listo = crear("button", "Guardar", "principal"); listo.dataset.foco = "guardar";
+  pie.append(boton("Cancelar", "cancelar", cerrarEditor), listo);
+  partes.push(error, pie);
+  $("formulario").replaceChildren(...partes);
+  $("editor").scrollTop = arriba;
+  if (foco) [...$("formulario").querySelectorAll("[data-foco]")].find(e => e.dataset.foco === foco)?.focus({ preventScroll: false });
+}
+async function enviarEditor(cambios) {
+  const botones = $("formulario").querySelectorAll(".pie button");
+  botones.forEach(x => x.disabled = true);
+  $("errorEditor").textContent = "";
+  const error = await guardar(cambios);
+  if (!error) { borrador = null; $("editor").close(); return; }
+  botones.forEach(x => x.disabled = false);
+  $("errorEditor").textContent = error;
+}
+$("formulario").onsubmit = e => {
+  e.preventDefault();
+  // Lo que el celular cambió mientras tanto (completada, sesiones, pospuesta) no se pisa
+  const actual = original && notas.find(n => n.id === original.id);
+  const base = actual ? { ...borrador, completadas: actual.completadas, sesiones: actual.sesiones, pospuesta: actual.pospuesta } : borrador;
+  const { nota, error } = validar(base, original, Date.now());
+  if (error) { $("errorEditor").textContent = error; return; }
+  enviarEditor([nota]);
+};
+$("editor").oncancel = e => { e.preventDefault(); cerrarEditor(); };
+$("nueva").onclick = nueva;
+window.addEventListener("beforeunload", e => { if (enviando || hayCambios()) e.preventDefault(); });
 
 // ---------- Inicio ----------
 $("entrada").onsubmit = async e => {
