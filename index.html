@@ -58,6 +58,10 @@ aside h2 { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
 .nota h3 button { all: unset; cursor: pointer; }
 .nota h3 button:hover { text-decoration: underline; }
 .nota h3 button:focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
+.nota .cabeza { display: flex; gap: 10px; align-items: start; }
+.nota .cabeza h3 { flex: 1; min-width: 0; }
+.nota .eliminar { border: 0; background: none; padding: 1px 4px; font-size: 14px; color: var(--error); }
+.nota .eliminar:hover { text-decoration: underline; }
 .nota .completar { font-weight: 600; margin-top: 4px; }
 .nota .texto { white-space: pre-wrap; }
 .nota ul { list-style: none; margin: 4px 0; padding: 0; }
@@ -478,11 +482,18 @@ function casilla(foco, marcada, texto, alCambiar) {
   l.append(c, crear("span", texto));
   return l;
 }
+const confirmarBorrado = n => confirm(`¿Eliminar "${n.titulo}"? También se eliminará del celular.`);
 function tarjeta(n, vista, ahora) {
   const t = crear("article", undefined, "nota" + (estaCompletaEn(n, vista, ahora) ? " completa" : ""));
   const h3 = crear("h3"), abrir = crear("button", n.titulo);
   abrir.type = "button"; abrir.dataset.foco = `abrir-${n.id}`; abrir.title = "Editar"; abrir.onclick = () => editar(n);
-  h3.append(abrir); t.append(h3);
+  h3.append(abrir);
+  const eliminar = crear("button", "Eliminar", "eliminar");
+  eliminar.type = "button"; eliminar.dataset.foco = `eliminar-${n.id}`;
+  eliminar.setAttribute("aria-label", `Eliminar ${n.titulo}`);
+  eliminar.onclick = () => { if (confirmarBorrado(n)) guardar([{ borrar: n.id }]); };
+  const cabeza = crear("div", undefined, "cabeza");
+  cabeza.append(h3, eliminar); t.append(cabeza);
   if (n.tipo !== "Estudio") t.append(crear("p", n.categoria, "suave"));
   if (n.esLista) {
     const items = elementos(n, notas);
@@ -790,9 +801,8 @@ function pintarEditor(foco) {
 
   const error = crear("p", "", "error"); error.id = "errorEditor"; error.setAttribute("role", "alert");
   const pie = crear("div", undefined, "pie");
-  if (original) pie.append(boton("Borrar", "borrar", () => {
-    if (!confirm(`¿Borrar "${original.titulo}"? También se borrará del celular.`)) return;
-    enviarEditor([{ borrar: original.id }]);
+  if (original) pie.append(boton("Eliminar", "borrar", () => {
+    if (confirmarBorrado(original)) enviarEditor([{ borrar: original.id }]);
   }, "peligro"));
   const listo = crear("button", "Guardar", "principal"); listo.dataset.foco = "guardar";
   pie.append(boton("Cancelar", "cancelar", cerrarEditor), listo);
